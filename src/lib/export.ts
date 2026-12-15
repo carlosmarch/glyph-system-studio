@@ -1,4 +1,4 @@
-import { BOX_H, BOX_W, center, formula, shapePath, toSpec, type Doc, type Shape } from "./grammar"
+import { BOX_H, BOX_W, center, formula, linePath, shapePath, toSpec, type Doc, type Shape } from "./grammar"
 import type { Style } from "./presets"
 
 const NODE_R = 2.4
@@ -126,7 +126,7 @@ function entranceMarkup(doc: Doc, style: Style, scale: number, at?: number): str
     const [x1, y1] = center(sa)
     const [x2, y2] = center(sb)
     lines +=
-      `<path d="M${x1} ${y1}L${x2} ${y2}" pathLength="1" stroke-dasharray="1 1"${a.attr("stroke-dashoffset", lineOffset)}${a.attr("opacity", lineOpacity)}>` +
+      `<path d="${linePath(x1, y1, x2, y2, l.style)}" pathLength="1" stroke-dasharray="1 1"${a.attr("stroke-dashoffset", lineOffset)}${a.attr("opacity", lineOpacity)}>` +
       `${a.anim("stroke-dashoffset", lineOffset)}${a.anim("opacity", lineOpacity)}</path>`
     for (const [cx, cy] of [
       [x1, y1],
@@ -219,7 +219,7 @@ function svgMarkup(doc: Doc, style: Style, scale: number, filter: string): strin
     if (!a || !b) continue
     const [x1, y1] = center(a)
     const [x2, y2] = center(b)
-    lines += `M${x1} ${y1}L${x2} ${y2}`
+    lines += linePath(x1, y1, x2, y2, l.style)
     nodes += `<circle cx="${x1}" cy="${y1}" r="${NODE_R}"/><circle cx="${x2}" cy="${y2}" r="${NODE_R}"/>`
   }
   const title = formula(doc)

@@ -4,6 +4,8 @@
  *
  *   ● ▲ ■           primitives (○ △ □ = drawn as an outline)
  *   A — B           connect      (also -)
+ *   A ∿ B           coil         (also ~)   connect with a looping line
+ *   A ↯ B           spark        (also z)   connect with a spiked line
  *   A / B           stack        (A rests on B)
  *   A ⊂ B           nest         (also <)   A drawn in ink inside B
  *   A × B           overlap      (also x)   A outlined across B
@@ -15,7 +17,7 @@
  *
  * ASCII aliases for typing: c/o = circle, t/^ = triangle, s/# = square.
  */
-import { BOX_H, BOX_W, MAX_SHAPES, newId, validate, type Doc, type Kind, type Link, type RelationKind, type Role, type Shape } from "./grammar"
+import { BOX_H, BOX_W, MAX_SHAPES, isConnection, newId, validate, type Doc, type Kind, type LineStyle, type Link, type RelationKind, type Role, type Shape } from "./grammar"
 
 // —— Tokens ——————————————————————————————————————————————————
 
@@ -48,6 +50,10 @@ const OPS: Record<string, RelationKind> = {
   "—": "connect",
   "–": "connect",
   "-": "connect",
+  "∿": "coil",
+  "~": "coil",
+  "↯": "spark",
+  z: "spark",
   "/": "stack",
   "⊂": "nest",
   "<": "nest",
@@ -145,19 +151,19 @@ function parse(src: string): Node[] {
   function relation(): Node {
     const left = row()
     const op = opAhead()
-    if (!op || op === "connect") return left
+    if (!op || isConnection(op)) return left
     i++
     if (!peek()) throw new FormulaError("A relation needs a shape on its right", end)
     return { type: "rel", op, a: left, b: relation() }
   }
 
-  /** Connect binds loosest and chains left to right: ● — ▲ / ■ = ● — (▲ / ■). */
+  /** Connect, coil and spark bind loosest and chain left to right: ● ∿ ▲ / ■ = ● ∿ (▲ / ■). */
   function chain(): Node {
     let left = relation()
-    while (opAhead() === "connect") {
+    for (let op = opAhead(); op && isConnection(op); op = opAhead()) {
       i++
       if (!peek()) throw new FormulaError("A relation needs a shape on its right", end)
-      left = { type: "rel", op: "connect", a: left, b: relation() }
+      left = { type: "rel", op, a: left, b: relation() }
     }
     return left
   }
@@ -191,9 +197,15 @@ interface Placed {
   h: number
 }
 
+/** Two shape keys joined by a line, and how the line runs. */
+type Pair = [string, string, LineStyle?]
+
+/** The line style a connection relation draws with. */
+const lineStyle = (op: RelationKind): LineStyle | undefined => (op === "coil" || op === "spark" ? op : undefined)
+
 interface Block {
   shapes: Placed[]
-  links: [string, string][]
+  links: Pair[]
   /** Shape that receives relations from the left (the block's main body). */
   head: string
   /** Shape that sends a connect to the right. */
@@ -237,7 +249,7 @@ function moveTo(b: Block, x: number, y: number): Block {
   return translate(b, x - box.x, y - box.y)
 }
 
-function merge(a: Block, b: Block, extra: [string, string][], head: string, tail: string, heads?: string[]): Block {
+function merge(a: Block, b: Block, extra: Pair[], head: string, tail: string, heads?: string[]): Block {
   return { shapes: [...a.shapes, ...b.shapes], links: [...a.links, ...b.links, ...extra], head, tail, heads: heads ?? [head] }
 }
 
@@ -289,13 +301,14 @@ function layout(node: Node, fanDirection: "row" | "column" = "column"): Block {
 
   const { op } = node
 
-  if (op === "connect") {
+  if (isConnection(op)) {
     const A = layout(node.a)
     const B = layout(node.b)
     const a = bbox(A.shapes)
     const b = bbox(B.shapes)
-    const placed = moveTo(B, a.x + a.w + 26, a.cy - b.h / 2)
-    const links: [string, string][] = placed.heads.map((h) => [A.tail, h])
+    // Coil and spark need a longer line, so their loops or spikes show between the shapes.
+    const placed = moveTo(B, a.x + a.w + (op === "connect" ? 26 : 40), a.cy - b.h / 2)
+    const links: Pair[] = placed.heads.map((h) => [A.tail, h, lineStyle(op)])
     return merge(A, placed, links, A.head, placed.tail)
   }
 
@@ -321,7 +334,7 @@ function layout(node: Node, fanDirection: "row" | "column" = "column"): Block {
     A = scale(A, k)
     const a = bbox(A.shapes)
     const placed = moveTo(A, target.x + target.w / 2 - a.w / 2, target.y - a.h - 22)
-    const links: [string, string][] = placed.heads.map((h) => [h, B.head])
+    const links: Pair[] = placed.heads.map((h) => [h, B.head])
     return merge(placed, B, links, B.head, B.tail, B.heads)
   }
 
@@ -356,12 +369,17 @@ function layout(node: Node, fanDirection: "row" | "column" = "column"): Block {
   return merge(B, placed, [], B.head, B.tail, B.heads)
 }
 
-/** A three-term connect that ends where it started closes into a loop: ● — ▲ — ■ — ●. */
-function loopOf(node: Node): Node[] | null {
+/**
+ * A three-term chain that ends where it started closes into a loop: ● — ▲ — ■ — ●.
+ * Each line keeps its own operator, so `● ∿ ▲ — ■ ↯ ●` is a loop too.
+ */
+function loopOf(node: Node): { terms: Node[]; ops: RelationKind[] } | null {
   const terms: Node[] = []
+  const ops: RelationKind[] = []
   let n: Node = node
-  while (n.type === "rel" && n.op === "connect") {
+  while (n.type === "rel" && isConnection(n.op)) {
     terms.unshift(n.b)
+    ops.unshift(n.op)
     n = n.a
   }
   terms.unshift(n)
@@ -369,10 +387,10 @@ function loopOf(node: Node): Node[] | null {
   const first = terms[0]
   const last = terms[terms.length - 1]
   if (first.type !== "shape" || last.type !== "shape" || first.kind !== last.kind) return null
-  return terms.slice(0, -1)
+  return { terms: terms.slice(0, -1), ops }
 }
 
-function layoutLoop(terms: Node[]): Block {
+function layoutLoop({ terms, ops }: { terms: Node[]; ops: RelationKind[] }): Block {
   const blocks = terms.map((t) => layout(t))
   const n = blocks.length
   // Place on a circle (a triangle for three), first at the bottom-left.
@@ -383,8 +401,8 @@ function layoutLoop(terms: Node[]): Block {
     return moveTo(b, Math.cos(angle) * radius - box.w / 2, -Math.sin(angle) * radius * 0.8 - box.h / 2)
   })
   let acc = placed[0]
-  for (let i = 1; i < n; i++) acc = merge(acc, placed[i], [[placed[i - 1].tail, placed[i].head]], acc.head, placed[i].tail)
-  return { ...acc, links: [...acc.links, [placed[n - 1].tail, placed[0].head]] }
+  for (let i = 1; i < n; i++) acc = merge(acc, placed[i], [[placed[i - 1].tail, placed[i].head, lineStyle(ops[i - 1])]], acc.head, placed[i].tail)
+  return { ...acc, links: [...acc.links, [placed[n - 1].tail, placed[0].head, lineStyle(ops[n - 1])]] }
 }
 
 const PAD = 10
@@ -429,11 +447,11 @@ export function formulaToDoc(src: string): Doc {
   }))
   const seen = new Set<string>()
   const links: Link[] = []
-  for (const [a, b] of final.links) {
+  for (const [a, b, style] of final.links) {
     const id = [a, b].sort().join("-")
     if (a === b || seen.has(id)) continue
     seen.add(id)
-    links.push({ id: newId("l"), a: ids.get(a)!, b: ids.get(b)! })
+    links.push({ id: newId("l"), a: ids.get(a)!, b: ids.get(b)!, ...(style && { style }) })
   }
   return { shapes, links }
 }
@@ -457,6 +475,8 @@ export const FORMULA_KEYS: { key: string; label: string }[] = [
   { key: "△", label: "Outlined triangle" },
   { key: "□", label: "Outlined square" },
   { key: " — ", label: "Connect" },
+  { key: " ∿ ", label: "Coil" },
+  { key: " ↯ ", label: "Spark" },
   { key: " / ", label: "Stack" },
   { key: " ⊂ ", label: "Nest" },
   { key: " × ", label: "Overlap" },
@@ -472,7 +492,7 @@ export const FORMULA_KEYS: { key: string; label: string }[] = [
 
 const pick = <T,>(xs: readonly T[], rand: () => number) => xs[Math.floor(rand() * xs.length)]
 const SYMBOLS = ["●", "▲", "■"] as const
-const OP_SYMBOLS = [" — ", " / ", " ⊂ ", " × ", " | "] as const
+const OP_SYMBOLS = [" — ", " ∿ ", " ↯ ", " / ", " ⊂ ", " × ", " | "] as const
 
 /** A random 2–3 shape formula, e.g. `(▲ ⊂ ■) — ●`. */
 export function randomFormula(rand = Math.random): string {

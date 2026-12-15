@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from "react"
 import { AnimatePresence, motion, type Transition } from "motion/react"
 
-import { BOX_H, BOX_W, MIN_SIZE, center, shapePath, type Doc, type Shape } from "@/lib/grammar"
+import { BOX_H, BOX_W, MIN_SIZE, center, linePath, shapePath, type Doc, type Shape } from "@/lib/grammar"
 import type { Style } from "@/lib/presets"
 import { cn } from "@/lib/utils"
 
@@ -218,7 +218,7 @@ export function GlyphCanvas({
       if (!a || !b) return null
       const [x1, y1] = center(a)
       const [x2, y2] = center(b)
-      return { id: l.id, x1, y1, x2, y2, instant: isDragging(a.id) || isDragging(b.id) }
+      return { id: l.id, x1, y1, x2, y2, d: linePath(x1, y1, x2, y2, l.style), instant: isDragging(a.id) || isDragging(b.id) }
     })
     .filter((x): x is NonNullable<typeof x> => !!x)
 
@@ -274,12 +274,14 @@ export function GlyphCanvas({
 
         <AnimatePresence>
           {lines.map((l) => (
-            <motion.line
+            // A path, not a <line>, so coil and spark can draw their loops and spikes.
+            <motion.path
               key={l.id}
-              initial={{ pathLength: 0, x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2 }}
-              animate={{ pathLength: 1, x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, stroke: style.ink, strokeWidth: style.stroke }}
+              initial={{ pathLength: 0, d: l.d }}
+              animate={{ pathLength: 1, d: l.d, stroke: style.ink, strokeWidth: style.stroke }}
               exit={{ pathLength: 0, opacity: 0 }}
-              transition={l.instant ? { ...SPRING, x1: INSTANT, y1: INSTANT, x2: INSTANT, y2: INSTANT } : SPRING}
+              transition={l.instant ? { ...SPRING, d: INSTANT } : SPRING}
+              fill="none"
               strokeLinecap="round"
               pointerEvents="none"
             />
@@ -359,7 +361,10 @@ export function StaticGlyph({ doc, style, className, label }: { doc: Doc; style:
   const ends = doc.links.flatMap((l) => {
     const a = byId.get(l.a)
     const b = byId.get(l.b)
-    return a && b ? [[...center(a), ...center(b)]] : []
+    if (!a || !b) return []
+    const [x1, y1] = center(a)
+    const [x2, y2] = center(b)
+    return [{ x1, y1, x2, y2, d: linePath(x1, y1, x2, y2, l.style) }]
   })
   return (
     <svg
@@ -379,9 +384,9 @@ export function StaticGlyph({ doc, style, className, label }: { doc: Doc; style:
         <path d={path("fill") || "M0 0"} fill={style.fill} />
         <path d={path("outline") || "M0 0"} fill="none" stroke={style.ink} strokeWidth={style.stroke} />
         <path d={path("ink") || "M0 0"} fill={style.ink} />
-        {ends.map(([x1, y1, x2, y2], i) => (
+        {ends.map(({ x1, y1, x2, y2, d }, i) => (
           <g key={i} fill={style.ink}>
-            <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={style.ink} strokeWidth={style.stroke} strokeLinecap="round" />
+            <path d={d} fill="none" stroke={style.ink} strokeWidth={style.stroke} strokeLinecap="round" />
             <circle cx={x1} cy={y1} r={NODE_R} />
             <circle cx={x2} cy={y2} r={NODE_R} />
           </g>

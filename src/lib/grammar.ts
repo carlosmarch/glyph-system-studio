@@ -1,5 +1,5 @@
 /**
- * Shape grammar — three primitives, five relations.
+ * Shape grammar — three primitives, seven relations.
  *
  * Same geometry and spec format as the portfolio's writing glyphs
  * (carlosmarch.es/playground/shape-grammar), so a glyph composed here can be
@@ -9,7 +9,12 @@
 export type Kind = "circle" | "triangle" | "square"
 /** fill = body · outline = overlapping shape · ink = nested mark */
 export type Role = "fill" | "outline" | "ink"
-export type RelationKind = "connect" | "stack" | "nest" | "overlap" | "anchor"
+export type RelationKind = "connect" | "coil" | "spark" | "stack" | "nest" | "overlap" | "anchor"
+/** How a line runs between its nodes: straight unless coiled into loops or sparked into spikes. */
+export type LineStyle = "coil" | "spark"
+/** The relations drawn as a line between peers — same layout, different line. */
+export const CONNECTIONS = ["connect", "coil", "spark"] as const
+export const isConnection = (kind: RelationKind) => (CONNECTIONS as readonly RelationKind[]).includes(kind)
 
 export interface Shape {
   id: string
@@ -21,11 +26,13 @@ export interface Shape {
   h: number
 }
 
-/** A relation line between two shapes (connect / anchor), drawn centre to centre. */
+/** A relation line between two shapes (connect, coil, spark or anchor), drawn centre to centre. */
 export interface Link {
   id: string
   a: string
   b: string
+  /** Coil or spark; a plain line (connect or anchor) has none. */
+  style?: LineStyle
 }
 
 export interface Doc {
@@ -46,10 +53,12 @@ export const KIND_META: Record<Kind, { name: string; symbol: string; hollow: str
   square: { name: "Square", symbol: "■", hollow: "□", meaning: "Structure. A framework, a rule, a base." },
 }
 
-export const RELATIONS: RelationKind[] = ["connect", "stack", "nest", "overlap", "anchor"]
+export const RELATIONS: RelationKind[] = ["connect", "coil", "spark", "stack", "nest", "overlap", "anchor"]
 
 export const RELATION_META: Record<RelationKind, { name: string; op: string; reads: string }> = {
   connect: { name: "Connect", op: "—", reads: "Peers joined centre to centre. Leads to, works with." },
+  coil: { name: "Coil", op: "∿", reads: "Peers joined by a line that loops. Keeps circling back, iterates with." },
+  spark: { name: "Spark", op: "↯", reads: "Peers joined by a line of sharp spikes. Friction, pushes against." },
   stack: { name: "Stack", op: "/", reads: "A rests on B. Built on, depends on." },
   nest: { name: "Nest", op: "⊂", reads: "A inside B, drawn in ink. Contains, is part of." },
   overlap: { name: "Overlap", op: "×", reads: "A outlined across B. Shared ground." },
@@ -71,6 +80,54 @@ export function shapePath(kind: Kind, x: number, y: number, w: number, h: number
 /** Visual centre — a triangle's sits low, near its centroid. */
 export function center(s: Pick<Shape, "kind" | "x" | "y" | "w" | "h">): [number, number] {
   return [s.x + s.w / 2, s.y + s.h * (s.kind === "triangle" ? 0.64 : 0.5)]
+}
+
+/** Coil and spark keep their pattern to the middle of the line, so it runs straight into each node. */
+const PATTERN_START = 0.2
+const PATTERN_END = 0.8
+/** Coil: one loop per this many units of patterned line, and the loop's radius. */
+const COIL_PITCH = 22
+const COIL_RADIUS = 7.5
+/** Spark: one spike per this many units, and how far each spike stands off the line. */
+const SPARK_PITCH = 7
+const SPARK_HEIGHT = 5
+
+const fmt = (n: number) => String(Math.round(n * 100) / 100)
+
+/**
+ * Path data for a relation line — the same drawing as the portfolio's
+ * `linePath()`. Coil runs as a prolate cycloid, a line that rolls into closed
+ * loops and out again; spark as a zigzag of spikes either side of the line.
+ * Both start and end on the line, so the nodes still sit at the ends.
+ */
+export function linePath(x1: number, y1: number, x2: number, y2: number, style?: LineStyle): string {
+  const length = Math.hypot(x2 - x1, y2 - y1)
+  if (!style || length < 1) return `M${x1} ${y1}L${x2} ${y2}`
+  // Unit vectors along the line and across it (the pattern rises on the left of the direction).
+  const ux = (x2 - x1) / length
+  const uy = (y2 - y1) / length
+  const at = (along: number, across: number) => `${fmt(x1 + ux * along + uy * across)} ${fmt(y1 + uy * along - ux * across)}`
+  const start = length * PATTERN_START
+  const span = length * (PATTERN_END - PATTERN_START)
+  const points: string[] = [at(0, 0), at(start, 0)]
+
+  if (style === "coil") {
+    const loops = Math.max(1, Math.round(span / COIL_PITCH))
+    const roll = span / (2 * Math.PI * loops)
+    const radius = Math.max(COIL_RADIUS, roll * 2)
+    const steps = loops * 28
+    // Start half a turn in, so the line leaves and rejoins on its baseline and the loops close above it.
+    for (let i = 1; i <= steps; i++) {
+      const t = Math.PI + (i / steps) * 2 * Math.PI * loops
+      points.push(at(start + roll * (t - Math.PI) - radius * Math.sin(t), radius * (1 + Math.cos(t))))
+    }
+  } else {
+    const spikes = Math.max(2, Math.round(span / SPARK_PITCH))
+    for (let i = 0; i < spikes; i++) points.push(at(start + (span * (i + 0.5)) / spikes, i % 2 ? -SPARK_HEIGHT : SPARK_HEIGHT))
+    points.push(at(start + span, 0))
+  }
+  points.push(at(length, 0))
+  return `M${points.join("L")}`
 }
 
 const area = (s: Shape) => s.w * s.h
@@ -159,8 +216,8 @@ export function bringToFront(doc: Doc, id: string): Doc {
 const linked = (doc: Doc, a: string, b: string) =>
   doc.links.some((l) => (l.a === a && l.b === b) || (l.a === b && l.b === a))
 
-function withLink(doc: Doc, a: string, b: string): Doc {
-  return linked(doc, a, b) ? doc : { ...doc, links: [...doc.links, { id: newId("l"), a, b }] }
+function withLink(doc: Doc, a: string, b: string, style?: LineStyle): Doc {
+  return linked(doc, a, b) ? doc : { ...doc, links: [...doc.links, { id: newId("l"), a, b, ...(style && { style }) }] }
 }
 
 function withoutLink(doc: Doc, a: string, b: string): Doc {
@@ -200,13 +257,14 @@ export function applyRelation(doc: Doc, kind: RelationKind, aId: string, bId: st
   let bNext: Partial<Shape> = {}
   let out = withoutLink(doc, aId, bId)
 
-  if (kind === "connect") {
-    const gap = 16
+  if (isConnection(kind)) {
+    // Coil and spark sit further apart, so the loops or spikes have room between the shapes.
+    const gap = kind === "connect" ? 16 : 32
     const left = b.x - gap - a.w
     const x = left >= 0 ? left : b.x + b.w + gap
     next = { role: "fill", x, y: bcy - a.h * (a.kind === "triangle" ? 0.64 : 0.5) }
     bNext = { role: "fill" }
-    out = withLink(out, aId, bId)
+    out = withLink(out, aId, bId, kind === "connect" ? undefined : (kind as LineStyle))
   } else if (kind === "stack") {
     const w = Math.min(a.w, b.w * 0.9)
     const h = a.h * (w / a.w)
@@ -257,6 +315,11 @@ export function inferRelations(doc: Doc): InferredRelation[] {
     const a = byId.get(l.a)
     const b = byId.get(l.b)
     if (!a || !b) continue
+    // A coiled or sparked line is always that connection, never an anchor.
+    if (l.style) {
+      out.push({ kind: l.style, a: a.id, b: b.id, linkId: l.id })
+      continue
+    }
     const aAbove = center(a)[1] < b.y && area(a) <= area(b) * 0.45
     const bAbove = center(b)[1] < a.y && area(b) <= area(a) * 0.45
     if (aAbove) out.push({ kind: "anchor", a: a.id, b: b.id, linkId: l.id })
@@ -338,7 +401,9 @@ export function formula(doc: Doc): string {
   const atom = (id: string) => members.get(groupOf.get(id)!)!.length === 1
   const wrap = (g: Group) => (g.compound ? `(${g.expr})` : g.expr)
   const used = new Set<InferredRelation>()
-  const connects = relations.filter((r) => r.kind === "connect")
+  // Connect, coil and spark chain the same way; only the operator between two groups differs.
+  const connects = relations.filter((r) => isConnection(r.kind))
+  const opOf = (r: InferredRelation) => RELATION_META[r.kind].op
   const extra: string[] = []
   const loose = (r: InferredRelation) =>
     extra.push(`${symbol(byId.get(r.a)!)} ${RELATION_META[r.kind].op} ${symbol(byId.get(r.b)!)}`)
@@ -354,7 +419,7 @@ export function formula(doc: Doc): string {
       if (as.length < 2 || !as.every(atom) || groupOf.get(b)!.head !== b) continue
       const path = connectPath(as, connects.filter((r) => !used.has(r)))
       const A: Group = path
-        ? { expr: path.order.map((id) => symbol(byId.get(id)!)).join(" — "), head: path.order[0], top: path.order[0], compound: true }
+        ? { expr: pathExpr(path, (id) => symbol(byId.get(id)!)), head: path.order[0], top: path.order[0], compound: true }
         : { expr: `{${as.map((id) => symbol(byId.get(id)!)).join(", ")}}`, head: as[0], top: as[0], compound: false }
       path?.edges.forEach((r) => used.add(r))
       rs.forEach((r) => used.add(r))
@@ -393,6 +458,13 @@ export function formula(doc: Doc): string {
   // Connect joins whole groups head to head, as a chain, a fan or a loop.
   const edges = new Map<Group, Group[]>()
   const closing = new Map<Group, Group>()
+  // The operator on each line between two groups (—, ∿ or ↯), stored both ways.
+  const ops = new Map<Group, Map<Group, string>>()
+  const setOp = (a: Group, b: Group, op: string) => {
+    ops.set(a, (ops.get(a) ?? new Map()).set(b, op))
+    ops.set(b, (ops.get(b) ?? new Map()).set(a, op))
+  }
+  const opBetween = (a: Group, b: Group) => ops.get(a)?.get(b) ?? "—"
   const firstFrom: Group[] = []
   for (const r of connects) {
     if (used.has(r)) continue
@@ -402,8 +474,12 @@ export function formula(doc: Doc): string {
       loose(r)
     } else if (reachable(edges, A, B)) {
       if (closing.has(A) || closing.has(B)) loose(r)
-      else closing.set(A, B).set(B, A)
+      else {
+        closing.set(A, B).set(B, A)
+        setOp(A, B, opOf(r))
+      }
     } else {
+      setOp(A, B, opOf(r))
       edges.set(A, [...(edges.get(A) ?? []), B])
       edges.set(B, [...(edges.get(B) ?? []), A])
       firstFrom.push(A)
@@ -416,9 +492,17 @@ export function formula(doc: Doc): string {
     const next = (edges.get(g) ?? []).filter((n) => n !== from)
     // Tight relations bind closer than connect; the brackets just make the parts easy to see.
     if (!next.length) return wrap(g)
-    if (next.length === 1) return `${wrap(g)} — ${write(next[0], g)}`
-    return `${wrap(g)} — {${next.map((n) => write(n, g)).join(", ")}}`
+    if (next.length === 1) return `${wrap(g)} ${opBetween(g, next[0])} ${write(next[0], g)}`
+    // A fan takes one operator: `● ∿ {▲, ■}`. Lines of another kind from the same group are written as parts of their own.
+    const op = opBetween(g, next[0])
+    const same = next.filter((n) => opBetween(g, n) === op)
+    for (const n of next.filter((n) => opBetween(g, n) !== op)) {
+      const part = `${symbol(byId.get(g.head)!)} ${opBetween(g, n)} ${write(n, g)}`
+      later.push(part)
+    }
+    return same.length === 1 ? `${wrap(g)} ${op} ${write(same[0], g)}` : `${wrap(g)} ${op} {${same.map((n) => write(n, g)).join(", ")}}`
   }
+  const later: string[] = []
   const degree = (g: Group) => edges.get(g)?.length ?? 0
   const parts: string[] = []
   for (const g of [...firstFrom, ...members.keys()]) {
@@ -433,16 +517,28 @@ export function formula(doc: Doc): string {
     const end = closing.get(root)
     // A ring is a path whose two ends are joined; the parser closes it when the first shape repeats.
     if (end && members.get(root)!.length === 1 && isPath(edges, root, end)) {
-      parts.push(`${write(root, null)} — ${root.expr}`)
+      parts.push(`${write(root, null)} ${opBetween(end, root)} ${root.expr}`)
       closing.delete(root)
       closing.delete(end)
     } else parts.push(write(root, null))
   }
   // Lines that close a ring we couldn't write as a loop. Each is stored both ways; list it once.
   for (const [a, b] of closing) {
-    if (a.head < b.head) extra.push(`${symbol(byId.get(a.head)!)} — ${symbol(byId.get(b.head)!)}`)
+    if (a.head < b.head) extra.push(`${symbol(byId.get(a.head)!)} ${opBetween(a, b)} ${symbol(byId.get(b.head)!)}`)
   }
-  return [...parts, ...extra].join("  ·  ")
+  return [...parts, ...later, ...extra].join("  ·  ")
+}
+
+/** A connected path written out with each line's own operator: `● — ▲ ∿ ■`. */
+function pathExpr(path: { order: string[]; edges: InferredRelation[] }, sym: (id: string) => string): string {
+  return path.order
+    .map((id, i) => {
+      if (!i) return sym(id)
+      const prev = path.order[i - 1]
+      const edge = path.edges.find((r) => (r.a === prev && r.b === id) || (r.a === id && r.b === prev))
+      return `${RELATION_META[edge?.kind ?? "connect"].op} ${sym(id)}`
+    })
+    .join(" ")
 }
 
 /** The ids joined end to end by connect lines, if they form a single path. */
@@ -542,7 +638,8 @@ export function validate(doc: Doc): Issue[] {
 // —— GlyphSpec interop (portfolio format) ————————————————————————
 
 export type SpecShape = [Kind, number, number, number, number]
-export type SpecLine = [number, number, number, number]
+/** [x1, y1, x2, y2] for a straight line; a fifth item, "coil" or "spark", styles it. */
+export type SpecLine = [number, number, number, number] | [number, number, number, number, LineStyle]
 export interface GlyphSpec {
   f?: SpecShape[]
   o?: SpecShape[]
@@ -558,7 +655,8 @@ export function linkLine(doc: Doc, link: Link): SpecLine | null {
   if (!a || !b) return null
   const [x1, y1] = center(a)
   const [x2, y2] = center(b)
-  return [round(x1), round(y1), round(x2), round(y2)]
+  const line: SpecLine = [round(x1), round(y1), round(x2), round(y2)]
+  return link.style ? [...line, link.style] : line
 }
 
 export function toSpec(doc: Doc): GlyphSpec {
@@ -596,10 +694,10 @@ export function fromSpec(spec: GlyphSpec): Doc {
     return best
   }
   const links: Link[] = []
-  for (const [x1, y1, x2, y2] of spec.l ?? []) {
+  for (const [x1, y1, x2, y2, style] of spec.l ?? []) {
     const a = nearest(x1, y1)
     const b = nearest(x2, y2)
-    if (a && b && a !== b) links.push({ id: newId("l"), a: a.id, b: b.id })
+    if (a && b && a !== b) links.push({ id: newId("l"), a: a.id, b: b.id, ...(style && { style }) })
   }
   return { shapes, links }
 }

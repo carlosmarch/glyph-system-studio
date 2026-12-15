@@ -1,4 +1,4 @@
-import { center, fromSpec, type Doc, type GlyphSpec, type Kind, type RelationKind, type SpecLine, type SpecShape } from "./grammar"
+import { center, fromSpec, type Doc, type GlyphSpec, type Kind, type LineStyle, type RelationKind, type SpecLine, type SpecShape } from "./grammar"
 
 // —— Palettes ——————————————————————————————————————————————————
 
@@ -36,10 +36,11 @@ export const DEFAULT_STYLE: Style = { ...PALETTES[1], wobble: 3, stroke: 1.8, se
 
 // —— Primitives, matrix pairs and compounds ———————————————————————————
 
-const link = (a: SpecShape, b: SpecShape): SpecLine => {
+/** A line between two shapes' centres; pass a style for a coil or a spark. */
+const link = (a: SpecShape, b: SpecShape, style?: LineStyle): SpecLine => {
   const [x1, y1] = center({ kind: a[0], x: a[1], y: a[2], w: a[3], h: a[4] })
   const [x2, y2] = center({ kind: b[0], x: b[1], y: b[2], w: b[3], h: b[4] })
-  return [x1, y1, x2, y2]
+  return style ? [x1, y1, x2, y2, style] : [x1, y1, x2, y2]
 }
 
 export interface Preset {
@@ -60,12 +61,18 @@ export const PRIMITIVES: Preset[] = [
   { name: "Square", formula: "■", reading: "Structure. A framework, a rule, a base.", spec: { f: [["square", 74, 24, 52, 52]] } },
 ]
 
-/** The reference layout for A <relation> B, centred in the box — one cell of the 45-glyph matrix. */
+/** The reference layout for A <relation> B, centred in the box — one cell of the 63-glyph matrix. */
 export function pairSpec(kind: RelationKind, a: Kind, b: Kind): GlyphSpec {
   if (kind === "connect") {
     const A: SpecShape = [a, 56, 32, 36, 36]
     const B: SpecShape = [b, 108, 32, 36, 36]
     return { f: [A, B], l: [link(A, B)] }
+  }
+  if (kind === "coil" || kind === "spark") {
+    // Further apart than connect, so the loops or spikes have room between the shapes.
+    const A: SpecShape = [a, 52, 34, 32, 32]
+    const B: SpecShape = [b, 116, 34, 32, 32]
+    return { f: [A, B], l: [link(A, B, kind)] }
   }
   if (kind === "stack") return { f: [[a, 83, 10, 34, 34], [b, 80, 47, 40, 42]] }
   if (kind === "nest") {
