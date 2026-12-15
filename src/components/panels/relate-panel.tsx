@@ -11,6 +11,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   inferRelations,
   KIND_META,
+  isConnection,
   RELATION_META,
   RELATIONS,
   type Doc,
@@ -58,20 +59,25 @@ export function RelatePanel({ doc, selectedId, onApply, onUnlink }: RelatePanelP
     <>
       <PanelSection collapsible title="Relation">
       <div className="grid gap-2">
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          value={kind}
-          onValueChange={(v) => v && setKind(v as RelationKind)}
-          className="w-full"
-        >
-          {RELATIONS.map((r) => (
-            <ToggleGroupItem key={r} value={r} aria-label={RELATION_META[r].name} className="h-auto min-w-0 shrink flex-col gap-0 px-1 py-1">
-              <span className="font-mono text-base leading-tight">{RELATION_META[r].op}</span>
-              <span className="text-[10px] leading-tight">{RELATION_META[r].name}</span>
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+        {/* Two rows: the three connections (a line between peers), then the four relations of placement. */}
+        {[RELATIONS.filter(isConnection), RELATIONS.filter((r) => !isConnection(r))].map((row, i) => (
+          <ToggleGroup
+            key={i}
+            type="single"
+            variant="outline"
+            value={row.includes(kind) ? kind : ""}
+            onValueChange={(v) => v && setKind(v as RelationKind)}
+            className="w-full"
+            aria-label={i ? "Placement relations" : "Connections"}
+          >
+            {row.map((r) => (
+              <ToggleGroupItem key={r} value={r} aria-label={RELATION_META[r].name} className="h-auto min-w-0 shrink flex-col gap-0 px-1 py-1">
+                <span className="font-mono text-base leading-tight">{RELATION_META[r].op}</span>
+                <span className="text-[10px] leading-tight">{RELATION_META[r].name}</span>
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        ))}
         <AnimatePresence mode="wait" initial={false}>
           <motion.p
             key={kind}

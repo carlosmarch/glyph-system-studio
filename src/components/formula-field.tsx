@@ -188,7 +188,7 @@ export function FormulaField({ value, onPreview, onCommit, onCancel, onStart }: 
             <>
               The canvas follows as you type. <kbd className="font-mono">Enter</kbd> keeps it,{" "}
               <kbd className="font-mono">Esc</kbd> puts it back. Typing shortcuts: <code className="font-mono">c t s</code> for
-              shapes, <code className="font-mono">- / &lt; x |</code> for relations.
+              shapes, <code className="font-mono">- ~ z / &lt; x |</code> for relations.
             </>
           )}
         </p>

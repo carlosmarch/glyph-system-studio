@@ -87,7 +87,7 @@ export function PresetsPanel({ style, onLoad }: PresetsPanelProps) {
       <PanelSection title="Ordered pairs" collapsible>
         <div>
           <p className="text-muted-foreground text-xs">
-            Nine ordered pairs × five relations = 45 base glyphs. Order matters.
+            Nine ordered pairs × seven relations = 63 base glyphs. Order matters.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
