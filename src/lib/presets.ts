@@ -6,6 +6,10 @@ export interface Style {
   ground: string
   fill: string
   ink: string
+  /** Second and third body colours; bodies take fill, fills[0], fills[1] in turn. */
+  fills?: string[]
+  /** Frosted glass bodies: a fade to clear, grain, soft edges (lib/frost.ts). */
+  frost?: boolean
   /** Hand-drawn displacement, in glyph units. */
   wobble: number
   stroke: number
@@ -17,6 +21,10 @@ export interface Palette {
   ground: string
   fill: string
   ink: string
+  fills?: string[]
+  frost?: boolean
+  /** Ink stroke the palette is drawn with; others keep the current stroke. */
+  stroke?: number
 }
 
 export const PALETTES: Palette[] = [
@@ -35,7 +43,30 @@ export const PALETTES: Palette[] = [
   { name: "Blush", ground: "#F1D9D6", fill: "#A8A39C", ink: "#161616" },
   { name: "Cream", ground: "#ECE6D3", fill: "#A8A39C", ink: "#161616" },
   { name: "Stone", ground: "#E8E7E3", fill: "#A8A39C", ink: "#161616" },
+  // Frost: the portfolio's writing glyphs. Bodies in all three glass colours, topic first,
+  // fading to clear with grain on paper; relations a hairline.
+  { name: "Frost lilac", ground: "#F6F4F0", fill: "#7E66CA", fills: ["#BF5884", "#BD853F"], ink: "#020617", frost: true, stroke: 1 },
+  { name: "Frost blush", ground: "#F6F4F0", fill: "#BF5884", fills: ["#BD853F", "#7E66CA"], ink: "#020617", frost: true, stroke: 1 },
+  { name: "Frost stone", ground: "#F6F4F0", fill: "#BD853F", fills: ["#7E66CA", "#BF5884"], ink: "#020617", frost: true, stroke: 1 },
 ]
+
+/** Whether the style is drawn with this palette (colours, extra fills and frost all match). */
+export const usesPalette = (style: Style, p: Palette) =>
+  p.ground === style.ground &&
+  p.fill === style.fill &&
+  p.ink === style.ink &&
+  !!p.frost === !!style.frost &&
+  (p.fills ?? []).join() === (style.fills ?? []).join()
+
+/** The style patch that applies a palette: clears extra fills and frost from palettes without them. */
+export const paletteStyle = (p: Palette): Partial<Style> => ({
+  ground: p.ground,
+  fill: p.fill,
+  ink: p.ink,
+  fills: p.fills,
+  frost: p.frost ?? false,
+  ...(p.stroke ? { stroke: p.stroke } : {}),
+})
 
 export const DEFAULT_STYLE: Style = { ...PALETTES[1], wobble: 3, stroke: 1.8, seed: 7 }
 
