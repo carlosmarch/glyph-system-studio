@@ -1,9 +1,28 @@
 import { BOX_H, BOX_W, center, formula, linePath, shapePath, toSpec, type Doc, type Shape } from "./grammar"
+import { bodyColor, frostFilter, frostGradients, frostPaint } from "./frost"
 import type { Style } from "./presets"
 
 const NODE_R = 2.4
 
 const pathsFor = (shapes: Shape[]) => shapes.map((s) => shapePath(s.kind, s.x, s.y, s.w, s.h)).join("")
+
+/** Frosted exports keep their gradients and grain under this id. */
+const FROST_ID = "fr"
+
+/** Defs for frosted bodies at `pxPerUnit` export pixels per glyph unit (empty when not frosted). */
+function frostDefs(doc: Doc, style: Style, pxPerUnit: number): string {
+  if (!style.frost) return ""
+  const count = doc.shapes.filter((s) => s.role === "fill").length
+  return `<defs>${frostGradients(FROST_ID, style, count)}${frostFilter(FROST_ID, pxPerUnit)}</defs>`
+}
+
+/** Paint attributes for body i: frosted glass, its own colour, or the one fill. */
+function bodyPaint(style: Style, i: number): string {
+  return style.frost ? frostPaint(FROST_ID, i) : `fill="${bodyColor(style, i)}"`
+}
+
+/** Whether bodies need one path each (extra fills or frost). */
+const perBody = (style: Style) => !!style.frost || (style.fills?.length ?? 0) > 0
 
 /** Standalone SVG of the glyph on its ground, sized `scale` px per glyph unit. */
 export function toSVG(doc: Doc, style: Style, scale = 4): string {
@@ -106,13 +125,15 @@ function entranceMarkup(doc: Doc, style: Style, scale: number, at?: number): str
     outline: `fill="none" stroke="${style.ink}" stroke-width="${style.stroke}" stroke-linejoin="round"`,
     ink: `fill="${style.ink}"`,
   }
+  let body = 0
   const shapes = (["fill", "outline", "ink"] as const)
     .flatMap((role) => doc.shapes.filter((s) => s.role === role))
     .map((s) => {
       const cx = s.x + s.w / 2
       const cy = s.y + s.h / 2
       const d = shapePath(s.kind, s.x - cx, s.y - cy, s.w, s.h)
-      return popping(cx, cy, shapeScale, a.attr("opacity", shapeOpacity), `${a.anim("opacity", shapeOpacity)}<path d="${d}" ${paint[s.role]}/>`)
+      const fill = s.role === "fill" ? bodyPaint(style, body++) : paint[s.role]
+      return popping(cx, cy, shapeScale, a.attr("opacity", shapeOpacity), `${a.anim("opacity", shapeOpacity)}<path d="${d}" ${fill}/>`)
     })
     .join("")
 
@@ -142,6 +163,7 @@ function entranceMarkup(doc: Doc, style: Style, scale: number, at?: number): str
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-PAD} ${-PAD} ${W} ${H}" width="${W * scale}" height="${H * scale}">`,
     title ? `<title>${title}</title>` : "",
     filter,
+    frostDefs(doc, style, scale),
     `<rect x="${-PAD}" y="${-PAD}" width="${W}" height="${H}" fill="${style.ground}"/>`,
     `<g filter="url(#w)">`,
     shapes,
@@ -207,7 +229,12 @@ function wobbleFilter(wobble: number, seed: string, animate = ""): string {
 function svgMarkup(doc: Doc, style: Style, scale: number, filter: string): string {
   const pad = PAD
   const vb = `${-pad} ${-pad} ${BOX_W + pad * 2} ${BOX_H + pad * 2}`
-  const fill = pathsFor(doc.shapes.filter((s) => s.role === "fill"))
+  const bodies = doc.shapes.filter((s) => s.role === "fill")
+  const fill = perBody(style)
+    ? bodies.map((s, i) => `<path d="${shapePath(s.kind, s.x, s.y, s.w, s.h)}" ${bodyPaint(style, i)}/>`).join("")
+    : bodies.length
+      ? `<path d="${pathsFor(bodies)}" fill="${style.fill}"/>`
+      : ""
   const outline = pathsFor(doc.shapes.filter((s) => s.role === "outline"))
   const ink = pathsFor(doc.shapes.filter((s) => s.role === "ink"))
   const byId = new Map(doc.shapes.map((s) => [s.id, s]))
@@ -227,9 +254,10 @@ function svgMarkup(doc: Doc, style: Style, scale: number, filter: string): strin
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" width="${(BOX_W + pad * 2) * scale}" height="${(BOX_H + pad * 2) * scale}">`,
     title ? `<title>${title}</title>` : "",
     filter,
+    frostDefs(doc, style, scale),
     `<rect x="${-pad}" y="${-pad}" width="${BOX_W + pad * 2}" height="${BOX_H + pad * 2}" fill="${style.ground}"/>`,
     `<g${filter ? ' filter="url(#w)"' : ""}>`,
-    fill && `<path d="${fill}" fill="${style.fill}"/>`,
+    fill,
     outline && `<path d="${outline}" fill="none" stroke="${style.ink}" stroke-width="${style.stroke}" stroke-linejoin="round"/>`,
     ink && `<path d="${ink}" fill="${style.ink}"/>`,
     lines && `<path d="${lines}" fill="none" stroke="${style.ink}" stroke-width="${style.stroke}" stroke-linecap="round"/>`,

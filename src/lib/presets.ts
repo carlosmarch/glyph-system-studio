@@ -6,6 +6,10 @@ export interface Style {
   ground: string
   fill: string
   ink: string
+  /** Second and third body colours; bodies take fill, fills[0], fills[1] in turn. */
+  fills?: string[]
+  /** Frosted glass bodies: a fade to clear, grain, soft edges (lib/frost.ts). */
+  frost?: boolean
   /** Hand-drawn displacement, in glyph units. */
   wobble: number
   stroke: number
@@ -17,6 +21,10 @@ export interface Palette {
   ground: string
   fill: string
   ink: string
+  fills?: string[]
+  frost?: boolean
+  /** Ink stroke the palette is drawn with; others keep the current stroke. */
+  stroke?: number
 }
 
 export const PALETTES: Palette[] = [
@@ -30,7 +38,35 @@ export const PALETTES: Palette[] = [
   { name: "Teal", ground: "#80CBC4", fill: "#FFFFFF", ink: "#020617" },
   { name: "Paper", ground: "#F5F4EF", fill: "#D6D0D3", ink: "#341424" },
   { name: "Night", ground: "#0F172A", fill: "#F8FAFC", ink: "#FBBF24" },
+  // Wheat-paste posters: grey stipple bodies and black linework on paper stock, plus a vermilion sheet.
+  { name: "Vermilion", ground: "#E5553A", fill: "#F3ECE2", ink: "#161616" },
+  { name: "Blush", ground: "#F1D9D6", fill: "#A8A39C", ink: "#161616" },
+  { name: "Cream", ground: "#ECE6D3", fill: "#A8A39C", ink: "#161616" },
+  { name: "Stone", ground: "#E8E7E3", fill: "#A8A39C", ink: "#161616" },
+  // Frost: the portfolio's writing glyphs. Bodies in all three glass colours, topic first,
+  // fading to clear with grain on paper; relations a hairline.
+  { name: "Frost lilac", ground: "#F6F4F0", fill: "#7E66CA", fills: ["#BF5884", "#BD853F"], ink: "#020617", frost: true, stroke: 1 },
+  { name: "Frost blush", ground: "#F6F4F0", fill: "#BF5884", fills: ["#BD853F", "#7E66CA"], ink: "#020617", frost: true, stroke: 1 },
+  { name: "Frost stone", ground: "#F6F4F0", fill: "#BD853F", fills: ["#7E66CA", "#BF5884"], ink: "#020617", frost: true, stroke: 1 },
 ]
+
+/** Whether the style is drawn with this palette (colours, extra fills and frost all match). */
+export const usesPalette = (style: Style, p: Palette) =>
+  p.ground === style.ground &&
+  p.fill === style.fill &&
+  p.ink === style.ink &&
+  !!p.frost === !!style.frost &&
+  (p.fills ?? []).join() === (style.fills ?? []).join()
+
+/** The style patch that applies a palette: clears extra fills and frost from palettes without them. */
+export const paletteStyle = (p: Palette): Partial<Style> => ({
+  ground: p.ground,
+  fill: p.fill,
+  ink: p.ink,
+  fills: p.fills,
+  frost: p.frost ?? false,
+  ...(p.stroke ? { stroke: p.stroke } : {}),
+})
 
 export const DEFAULT_STYLE: Style = { ...PALETTES[1], wobble: 3, stroke: 1.8, seed: 7 }
 
@@ -52,7 +88,7 @@ export interface Preset {
   theme?: CompoundTheme
 }
 
-export const COMPOUND_THEMES = ["Reference", "Design", "Code", "Systems", "Agents & LLMs", "Writing", "Research", "Nature", "Culture"] as const
+export const COMPOUND_THEMES = ["Reference", "Design", "Code", "Systems", "Agents & LLMs", "Writing", "Research", "Nature", "Culture", "Poster"] as const
 export type CompoundTheme = (typeof COMPOUND_THEMES)[number]
 
 export const PRIMITIVES: Preset[] = [
@@ -258,6 +294,41 @@ const TOPICS: Preset[] = (() => {
   A = ["triangle", 100, 4, 92, 90]; B = ["circle", 8, 8, 18, 18]; C = ["circle", 14, 62, 28, 28]; D = ["circle", 56, 40, 14, 14]
   add("Culture", "Movement", "▲ — {●, ●, ●}", "Many voices joined into one change.", {
     f: [A, B, C, D], l: [link(A, B), link(A, C), link(A, D)],
+  })
+
+  // Poster — the marks of a wheat-paste poster wall (crossings, bursts, whorls, stacked peaks), drawn in the grammar.
+  A = ["circle", 84, 34, 32, 32]
+  B = ["circle", 39, 1, 22, 22]; C = ["circle", 139, 1, 22, 22]; D = ["circle", 39, 77, 22, 22]; E = ["circle", 139, 77, 22, 22]
+  add("Poster", "Crossing", "● — {●, ●, ●, ●}", "Four lines of thought meeting at one point.", {
+    f: [A, B, C, D, E], l: [link(A, B), link(A, C), link(A, D), link(A, E)],
+  })
+  A = ["circle", 50, 8, 20, 20]; B = ["circle", 130, 8, 20, 20]; C = ["circle", 130, 72, 20, 20]; D = ["circle", 50, 72, 20, 20]
+  add("Poster", "Frame", "● — ● — ● — ● — ●", "Four points pinned at the corners, holding open the space between them.", {
+    f: [A, B, C, D], l: [link(A, B), link(B, C), link(C, D), link(D, A)],
+  })
+  add("Poster", "Peaks", "△ × ▲", "The next climb already begins inside the last one.", {
+    f: [["triangle", 62, 40, 76, 58]], o: [["triangle", 62, 2, 76, 58]],
+  })
+  A = ["circle", 78, 28, 44, 44]
+  B = ["triangle", 8, 8, 24, 22]; C = ["triangle", 8, 70, 24, 22]; D = ["triangle", 168, 8, 24, 22]; E = ["triangle", 168, 70, 24, 22]
+  add("Poster", "Sunburst", "● ↯ {▲, ▲, ▲, ▲}", "One idea throwing off change in every direction.", {
+    f: [A, B, C, D, E], l: [link(A, B, "spark"), link(A, C, "spark"), link(A, D, "spark"), link(A, E, "spark")],
+  })
+  A = ["circle", 14, 18, 64, 64]; B = ["circle", 144, 34, 32, 32]
+  add("Poster", "Whorl", "○ ∿ ●", "A rough idea and a finished one, still circling each other.", { f: [B], o: [A], l: [link(A, B, "coil")] })
+  add("Poster", "Hourglass", "■ / ● / ■", "A point of attention held between two structures.", {
+    f: [["square", 66, 12, 68, 22], ["circle", 84, 34, 32, 32], ["square", 66, 66, 68, 22]],
+  })
+  add("Poster", "Quatrefoil", "{○, ○, ○} × ●", "Four views pressed together until they share a centre.", {
+    f: [["circle", 92, 48, 46, 46]], o: [["circle", 62, 6, 46, 46], ["circle", 92, 6, 46, 46], ["circle", 62, 48, 46, 46]],
+  })
+  add("Poster", "Plus", "■ / (□ × ■) / ■", "A column of structure, crossed at its middle by a frame it shares.", {
+    f: [["square", 86, 8, 28, 28], ["square", 86, 36, 28, 28], ["square", 86, 64, 28, 28]], o: [["square", 50, 36, 100, 28]],
+  })
+  A = ["square", 40, 82, 120, 14]
+  B = ["triangle", 34, 8, 22, 20]; C = ["triangle", 89, 2, 22, 20]; D = ["triangle", 144, 8, 22, 20]
+  add("Poster", "Tuft", "■ ↯ {▲, ▲, ▲}", "Small changes breaking through a hard surface.", {
+    f: [A, B, C, D], l: [link(A, B, "spark"), link(A, C, "spark"), link(A, D, "spark")],
   })
   return out
 })()

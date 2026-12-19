@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
-import { PALETTES, type Style } from "@/lib/presets"
+import { PALETTES, paletteStyle, usesPalette, type Style } from "@/lib/presets"
 import { cn } from "@/lib/utils"
 
 interface StylePanelProps {
@@ -48,7 +48,7 @@ function ColorField({ id, label, value, onChange }: { id: string; label: string;
 }
 
 export function StylePanel({ style, showFrame, onChange, onCommit, onShowFrame }: StylePanelProps) {
-  const active = PALETTES.find((p) => p.ground === style.ground && p.fill === style.fill && p.ink === style.ink)
+  const active = PALETTES.find((p) => usesPalette(style, p))
 
   return (
     <>
@@ -61,7 +61,7 @@ export function StylePanel({ style, showFrame, onChange, onCommit, onShowFrame }
               title={p.name}
               aria-label={`${p.name} palette`}
               aria-pressed={active === p}
-              onClick={() => onChange({ ground: p.ground, fill: p.fill, ink: p.ink })}
+              onClick={() => onChange(paletteStyle(p))}
               className={cn(
                 "relative grid aspect-square place-items-center rounded-md border transition-transform outline-none hover:scale-105 focus-visible:ring-[3px] focus-visible:ring-ring/50",
                 active === p && "ring-foreground ring-2 ring-offset-2 ring-offset-background",
@@ -69,7 +69,13 @@ export function StylePanel({ style, showFrame, onChange, onCommit, onShowFrame }
               style={{ background: p.ground }}
             >
               <span className="flex items-center gap-0.5">
-                <span className="size-3 rounded-full" style={{ background: p.fill }} />
+                {[p.fill, ...(p.fills ?? [])].map((c, i) => (
+                  <span
+                    key={i}
+                    className={cn("rounded-full", p.fills ? "size-2" : "size-3")}
+                    style={{ background: p.frost ? `linear-gradient(135deg, ${c}, ${c}33)` : c }}
+                  />
+                ))}
                 <span className="size-2 rounded-full" style={{ background: p.ink }} />
               </span>
               {active === p && <Check className="absolute top-0.5 right-0.5 size-3" style={{ color: p.ink }} />}
@@ -80,8 +86,22 @@ export function StylePanel({ style, showFrame, onChange, onCommit, onShowFrame }
 
       <PanelSection collapsible title="Colours">
         <ColorField id="ground" label="Ground" value={style.ground} onChange={(ground) => onChange({ ground })} />
-        <ColorField id="fill" label="Fill · shape bodies" value={style.fill} onChange={(fill) => onChange({ fill })} />
+        <ColorField id="fill" label={style.fills ? "Fill · first body" : "Fill · shape bodies"} value={style.fill} onChange={(fill) => onChange({ fill })} />
+        {style.fills?.map((c, i) => (
+          <ColorField
+            key={i}
+            id={`fill-${i + 2}`}
+            label={`Fill · ${i ? "third" : "second"} body`}
+            value={c}
+            onChange={(v) => onChange({ fills: style.fills!.map((x, j) => (j === i ? v : x)) })}
+          />
+        ))}
         <ColorField id="ink" label="Ink · relations" value={style.ink} onChange={(ink) => onChange({ ink })} />
+        <div className="flex items-center justify-between pt-1">
+          <Label htmlFor="frost" className="font-normal">Frosted glass</Label>
+          <Switch id="frost" checked={!!style.frost} onCheckedChange={(frost) => onChange({ frost })} />
+        </div>
+        <p className="text-muted-foreground -mt-1 text-xs">Bodies fade to clear with grain and soft edges; overlaps multiply.</p>
       </PanelSection>
 
       <PanelSection collapsible title="Stroke">

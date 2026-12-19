@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type PointerEvent } from "
 import { AnimatePresence, motion, type Transition } from "motion/react"
 
 import { BOX_H, BOX_W, MIN_SIZE, center, linePath, shapePath, type Doc, type Shape } from "@/lib/grammar"
+import { bodyColor, frostFilter, frostGradients } from "@/lib/frost"
 import type { Style } from "@/lib/presets"
 import { cn } from "@/lib/utils"
 
@@ -111,7 +112,9 @@ export function GlyphCanvas({
   const [dragging, setDragging] = useState<string[]>([])
   // Glyph units per screen pixel, so selection handles keep a constant on-screen size.
   const [unit, setUnit] = useState(1)
-  const filterId = `wobble-${useId().replace(/:/g, "")}`
+  const uid = useId().replace(/:/g, "")
+  const filterId = `wobble-${uid}`
+  const frostId = `frost-${uid}`
 
   const byId = useMemo(() => new Map(doc.shapes.map((s) => [s.id, s])), [doc.shapes])
   const selected = selectedId ? byId.get(selectedId) : undefined
@@ -187,10 +190,15 @@ export function GlyphCanvas({
   const isDragging = (id: string) => dragging.includes(id)
   const layer = (role: Shape["role"]) => doc.shapes.filter((s) => s.role === role)
 
-  const shapeEl = (s: Shape) => {
-    const props =
-      s.role === "fill"
-        ? { fill: style.fill, stroke: "rgba(0,0,0,0)", strokeWidth: 0 }
+  const fillCount = doc.shapes.filter((s) => s.role === "fill").length
+
+  // i is the body's place among the fills, which picks its colour (and gradient when frosted).
+  const shapeEl = (s: Shape, i: number) => {
+    const frosted = s.role === "fill" && style.frost
+    const props = frosted
+      ? {}
+      : s.role === "fill"
+        ? { fill: bodyColor(style, i), stroke: "rgba(0,0,0,0)", strokeWidth: 0 }
         : s.role === "outline"
           ? { fill: "rgba(0,0,0,0)", stroke: style.ink, strokeWidth: style.stroke }
           : { fill: style.ink, stroke: "rgba(0,0,0,0)", strokeWidth: 0 }
@@ -203,9 +211,17 @@ export function GlyphCanvas({
         exit={{ opacity: 0, scale: 0.4 }}
         transition={isDragging(s.id) ? { ...SPRING, d: INSTANT } : SPRING}
         strokeLinejoin="round"
+        {...(frosted
+          ? { fill: `url(#${frostId}-g${i})`, stroke: `url(#${frostId}-g${i})`, strokeWidth: 4, filter: `url(#${frostId}-f)` }
+          : {})}
         // Outlines only catch the pointer on their stroke, so bodies underneath stay draggable.
         pointerEvents={s.role === "outline" ? "visibleStroke" : "visiblePainted"}
-        style={{ transformBox: "fill-box", transformOrigin: "center", cursor: isDragging(s.id) ? "grabbing" : "grab" }}
+        style={{
+          transformBox: "fill-box",
+          transformOrigin: "center",
+          cursor: isDragging(s.id) ? "grabbing" : "grab",
+          ...(frosted ? { mixBlendMode: "multiply" as const } : {}),
+        }}
         onPointerDown={(e) => startDrag(e, s)}
       />
     )
@@ -241,6 +257,10 @@ export function GlyphCanvas({
           <feDisplacementMap in="SourceGraphic" scale={style.wobble} />
         </filter>
       </defs>
+      {style.frost && (
+        // Grain and blur follow the zoom (1 / unit = screen px per glyph unit).
+        <defs dangerouslySetInnerHTML={{ __html: frostGradients(frostId, style, fillCount) + frostFilter(frostId, 1 / unit) }} />
+      )}
 
       <motion.rect
         x={-PAD}
@@ -351,8 +371,13 @@ export function GlyphCanvas({
 
 /** Non-interactive render for thumbnails (presets, matrix). */
 export function StaticGlyph({ doc, style, className, label }: { doc: Doc; style: Style; className?: string; label?: string }) {
-  const filterId = `thumb-${useId().replace(/:/g, "")}`
+  const uid = useId().replace(/:/g, "")
+  const filterId = `thumb-${uid}`
+  const frostId = `thumb-frost-${uid}`
   const byId = new Map(doc.shapes.map((s) => [s.id, s]))
+  const bodies = doc.shapes.filter((s) => s.role === "fill")
+  // One path per body when bodies differ (extra fills or frost); otherwise a single path.
+  const perBody = style.frost || (style.fills?.length ?? 0) > 0
   const path = (role: Shape["role"]) =>
     doc.shapes
       .filter((s) => s.role === role)
@@ -380,8 +405,32 @@ export function StaticGlyph({ doc, style, className, label }: { doc: Doc; style:
           </filter>
         </defs>
       )}
+      {style.frost && (
+        // Thumbnails are small (about 1 px per glyph unit).
+        <defs dangerouslySetInnerHTML={{ __html: frostGradients(frostId, style, bodies.length) + frostFilter(frostId, 1) }} />
+      )}
       <g filter={style.wobble > 0 ? `url(#${filterId})` : undefined}>
-        <path d={path("fill") || "M0 0"} fill={style.fill} />
+        {perBody ? (
+          bodies.map((s, i) => {
+            const d = shapePath(s.kind, s.x, s.y, s.w, s.h)
+            return style.frost ? (
+              <path
+                key={s.id}
+                d={d}
+                fill={`url(#${frostId}-g${i})`}
+                stroke={`url(#${frostId}-g${i})`}
+                strokeWidth={4}
+                strokeLinejoin="round"
+                filter={`url(#${frostId}-f)`}
+                style={{ mixBlendMode: "multiply" }}
+              />
+            ) : (
+              <path key={s.id} d={d} fill={bodyColor(style, i)} />
+            )
+          })
+        ) : (
+          <path d={path("fill") || "M0 0"} fill={style.fill} />
+        )}
         <path d={path("outline") || "M0 0"} fill="none" stroke={style.ink} strokeWidth={style.stroke} />
         <path d={path("ink") || "M0 0"} fill={style.ink} />
         {ends.map(({ x1, y1, x2, y2, d }, i) => (
